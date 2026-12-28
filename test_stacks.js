@@ -1,5 +1,5 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert')
-const path='Sketch MeaXure Stacks 3.5.2.sketchplugin/Contents/'
+const path='Sketch MeaXure Stacks 3.5.3.sketchplugin/Contents/'
 const src=fs.readFileSync(path+'Sketch/mark_bundle.js','utf8')
 const env={}
 vm.runInNewContext(src.replace('n(n.s=31)','globalThis.mods=e')+';__skpm_run("slice",{})',env)
@@ -62,3 +62,37 @@ new Function('t','o',html.match(/t.renderFills=void 0;.*?return n.propertyType\(
 const output=renderer.renderFills(item)
 assert(output.includes('Gradient 10%')&&output.includes('rgba(36,208,245,0.1)'))
 console.log('PASS opacity, max radius, inspector')
+// Exercise all marker style factories, including reuse of shared styles.
+class MarkerStyle {
+ constructor(type){this.styleType=type}
+}
+const markerSketch={
+ Text:class {constructor(){this.style=new MarkerStyle('Text')}},
+ ShapePath:class {constructor(){this.style=new MarkerStyle('Layer')}},
+ Style:{FillType:types,BorderPosition:types},
+ SharedStyle:{fromStyle({name,document,style}){
+   assert(style instanceof MarkerStyle)
+   assert(!('blur' in style))
+   const shared={name,style}
+   document['shared'+style.styleType+'Styles'].push(shared)
+   return shared
+ }}
+}
+Object.assign(markerSketch.Text,{Alignment:types,VerticalAlignment:types})
+const markerModule={}
+env.mods.find(f=>String(f).includes('t.MeaxureStyles=class'))({},markerModule,()=>({sketch:markerSketch}))
+const doc={sharedLayerStyles:[],sharedTextStyles:[]}
+const markers=new markerModule.MeaxureStyles(doc)
+for(const key of ['size','spacing','coordinate','overlay','property','note']){
+ const pair=markers[key]
+ assert(pair.background.style.fills[0].color)
+ assert.equal(pair.foreground.style.fontSize,12)
+ assert.equal(pair.foreground.style.textColor,key==='note'?'#555555FF':'#FFFFFFFF')
+ assert.strictEqual(markers[key].background,pair.background)
+ assert.strictEqual(markers[key].foreground,pair.foreground)
+}
+assert.equal(markers.note.background.style.borders[0].thickness,1)
+assert.equal(doc.sharedLayerStyles.length,6)
+assert.equal(doc.sharedTextStyles.length,6)
+assert(!/\.style=Object\.assign\(\{\},[^)]*\.style/.test(src))
+console.log('PASS six marker styles and reuse')

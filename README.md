@@ -2,7 +2,9 @@
 
 基于 [Sketch MeaXure](https://gitee.com/hubzyy/sketch-meaxure) 3.5.0 的非官方维护版，用于从 Sketch 导出网页标注。
 
-## 3.5.2
+## 3.5.3
+
+- 修复新版 Sketch 创建标注样式时的 depends 报错。建议停用并存的 Fixed 旧版，避免快捷键冲突。
 
 - 导出层叠和框架的尺寸、填充、描边、圆角及阴影。
 - 合并渐变填充与色标的不透明度，单独保留图层不透明度。
@@ -11,7 +13,7 @@
 
 ## 安装
 
-从 Releases 下载 `Sketch MeaXure Stacks 3.5.2.sketchplugin.zip`，解压后双击插件安装。若尚未发布安装包，可按下方步骤构建。与原插件共用标识符，安装前建议备份旧版。更新后需要重新导出标注网页。
+从 Releases 下载 `Sketch MeaXure Stacks 3.5.3.sketchplugin.zip`，解压后双击插件安装。若尚未发布安装包，可按下方步骤构建。与原插件共用标识符，安装前建议备份旧版。更新后需要重新导出标注网页。
 
 ## 构建和测试
 

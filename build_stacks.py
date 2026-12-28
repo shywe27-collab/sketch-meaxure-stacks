@@ -1,7 +1,7 @@
 from pathlib import Path
 import json, shutil, zipfile
 base=Path('Sketch MeaXure 2026.2.1 Fixed Slice Size.sketchplugin')
-out=Path('Sketch MeaXure Stacks 3.5.2.sketchplugin')
+out=Path('Sketch MeaXure Stacks 3.5.3.sketchplugin')
 shutil.copytree(base,out,dirs_exist_ok=True)
 js=out/'Contents/Sketch/mark_bundle.js'
 html=out/'Contents/Resources/template.html'
@@ -77,6 +77,29 @@ patch('function s(e){return{type:e.gradientType','function s(e,opacity=1){return
 patch('position:e.position,color:a(e.color)','position:e.position,color:paintColor(e.color,opacity)')
 patch('switch(e){case o.sketch.Style.FillType.Color:r.color=a(n.color);break;case o.sketch.Style.FillType.Gradient:r.gradient=s(n.gradient);','r.opacity=paintOpacity(n);switch(e){case o.sketch.Style.FillType.Color:r.color=paintColor(n.color,r.opacity);break;case o.sketch.Style.FillType.Gradient:r.gradient=s(n.gradient,r.opacity);',2)
 patch('return c(Array.from(corners.radii))','return c(Array.from(corners.radii).map(v=>v>1e30&&e.frame?Math.min(e.frame.width,e.frame.height)/2:v))')
+# Use native Style wrappers. Plain copies include unsupported keys (blur)
+# and omit actual style values implemented by prototype accessors.
+start=s.index('function l(e,t,n,o){let i="layer"==o?')
+end=s.index('t.MeaxureStyles=class',start)
+s=s[:start]+'''function l(e,t,n,o){
+    const owner=o==="text"?new r.sketch.Text({text:"Label"}):new r.sketch.ShapePath();
+    const style=owner.style;
+    Object.assign(style,{fills:[],borders:[],opacity:1,shadows:[],innerShadows:[]});
+    if(o==="text")Object.assign(style,{
+        alignment:r.sketch.Text.Alignment.center,verticalAlignment:r.sketch.Text.VerticalAlignment.center,
+        fontFamily:"Helvetica Neue",fontSize:12,fontWeight:5,lineHeight:12,kerning:0
+    });
+    Object.assign(style,n);
+    return r.sketch.SharedStyle.fromStyle({name:t,document:e,style:style});
+}'''+s[end:]
+for key in ('o','n'):
+    patch('let '+key+'=t&&t.style?Object.assign({},t.style):new r.sketch.Style;',
+          'if(t&&t.style)e.style=t.style;let '+key+'=e.style;')
+patch(']),e.style=o}function u','])}function u')
+patch('||"Helvetica Neue",e.style=n}(a,t.foreground)','||"Helvetica Neue"}(a,t.foreground)')
+patch('e.style=Object.assign({},e.style,{textColor:"#FFFFFFFF"})','e.style.textColor="#FFFFFFFF"')
+patch('g.style=Object.assign({},r.context.meaxureStyles.coordinate.background.style)','g.style=r.context.meaxureStyles.coordinate.background.style')
+patch('l.style=Object.assign({},r.style)','l.style=r.style')
 js.write_text(s)
 s=html.read_text()
 patch('return i.state.selectedIndex=n.getIndex(o),','''if(e.altKey&&document.elementsFromPoint){
@@ -91,7 +114,8 @@ patch('let i=e.borders[t];o.push','let i=e.borders[t];if(!i.color)return argumen
 html.write_text(s)
 manifest=js.with_name('manifest.json')
 data=json.loads(manifest.read_text())
-data.update(version='3.5.2',name='Sketch MeaXure Stacks')
+data.update(version='3.5.3',name='Sketch MeaXure Stacks')
+data['menu']['title']='Sketch MeaXure Stacks 3.5.3'
 manifest.write_text(json.dumps(data,ensure_ascii=False,indent=2))
 with zipfile.ZipFile(str(out)+'.zip','w',zipfile.ZIP_DEFLATED) as z:
     for f in out.rglob('*'):
