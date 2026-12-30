@@ -1,7 +1,7 @@
 from pathlib import Path
 import json, shutil, zipfile
 base=Path('Sketch MeaXure 2026.2.1 Fixed Slice Size.sketchplugin')
-out=Path('Sketch MeaXure Stacks 3.5.3.sketchplugin')
+out=Path('Sketch MeaXure Stacks 3.5.6.sketchplugin')
 shutil.copytree(base,out,dirs_exist_ok=True)
 js=out/'Contents/Sketch/mark_bundle.js'
 html=out/'Contents/Resources/template.html'
@@ -100,6 +100,93 @@ patch('||"Helvetica Neue",e.style=n}(a,t.foreground)','||"Helvetica Neue"}(a,t.f
 patch('e.style=Object.assign({},e.style,{textColor:"#FFFFFFFF"})','e.style.textColor="#FFFFFFFF"')
 patch('g.style=Object.assign({},r.context.meaxureStyles.coordinate.background.style)','g.style=r.context.meaxureStyles.coordinate.background.style')
 patch('l.style=Object.assign({},r.style)','l.style=r.style')
+# Keep the document resolution and slice presets independent of preview rasterization.
+patch('function _(e,t,n,r){t.artboards[r].imagePath','''function mxPreviewScale(board,resolution,mode){
+    const density=Number(resolution)>0?Number(resolution):1;
+    const wide=board.frame.width/density>=1024;
+    const factor=mode==="1"||mode==="2"?Number(mode):(wide?1:2);
+    return factor/density;
+}
+function _(e,t,n,r,mode){t.artboards[r].imagePath''')
+patch('function k(e,t,n,r,o){let i=JSON.parse(JSON.stringify(t.artboards[n]))','function k(e,t,n,r,o,mode){let i=JSON.parse(JSON.stringify(t.artboards[n]))')
+patch('scale:2/t.resolution','scale:mxPreviewScale(e,t.resolution,mode)',2)
+patch('advancedMode:r.exportOption','previewScale:r.previewScale,advancedMode:r.exportOption')
+patch('_(s,T,t.savePath,o):k(s,T,o,t.savePath,w)','_(s,T,t.savePath,o,n.previewScale):k(s,T,o,t.savePath,w,n.previewScale)')
+panel=html.parent/'panel/export.html'
+body=panel.read_text().replace('class="list">','class="list" style="height:328px">',1)
+idx=body.index("var data = {",body.index("$('#submit').click"))
+idx=body.index('order:',idx)
+body=body[:idx]+"""previewScale: $('#preview-scale').val(),
+                        """+body[idx:]
+idx=body.index("""'<button id="submit" """)
+body=body[:idx]+"""'<label style="display:flex;align-items:center;justify-content:space-between;height:32px;margin-bottom:8px">' + _('Preview scale'),
+                    '<select id="preview-scale" style="width:174px;height:26px;font-size:12px">',
+                    '<option value="auto">' + _('Auto (1x at 1024px+)') + '</option>',
+                    '<option value="1">1×</option><option value="2">2×</option></select></label>',
+                    """+body[idx:]
+panel.write_text(body)
+for locale,title,option in [('zh-cn','预览图倍率','自动（宽 ≥ 1024px 用 1×）'),('zh-tw','預覽圖倍率','自動（寬 ≥ 1024px 用 1×）')]:
+    file=html.parent/'i18n'/(locale+'.json')
+    table=json.loads(file.read_text())
+    table.update({'Preview scale':title,'Auto (1x at 1024px+)':option})
+    file.write_text(json.dumps(table,ensure_ascii=False,indent=2))
+# Compare PNGs before allocating a collision suffix. Keep each layer's own ID.
+idx=s.index('let s=[],l={},c={};function u(e)')
+end=s.index('function u(e)',idx)
+s=s[:idx]+'''let s=[],l={},c={},variants=new Map();
+function mxMatch(layer,format,entries){
+    if(!entries)return;
+    try{
+        const buffer=o.exportImageToBuffer(layer,format);
+        const bytes=buffer.toNSData();
+        for(const asset of entries){
+            const file=NSData.dataWithContentsOfFile(r.assetsPath+"/"+decodeURI(asset.path));
+            if(file&&bytes.isEqualToData(file))return asset;
+        }
+    }catch(err){
+        console.log("MeaXure: exporting separate slice",String(err));
+    }
+}
+'''+s[end:]
+patch('t.clearSliceCache=function(){s=[],l={},c={}}','t.clearSliceCache=function(){s=[],l={},c={},variants.clear()}')
+start=s.index('let t=d(e.prefix),a=e.suffix||"",s=f(n,a),c=h(')
+end=s.index('}finally{u!==e',start)
+s=s[:start]+'''const prefix=d(e.prefix),spec=f(n,e.suffix||"");
+const key=JSON.stringify([prefix,spec.name,spec.suffix,e.format,e.scale]);
+const png=String(e.format).toLowerCase()==="png";
+const entries=variants.get(key);
+const same=mxMatch(u,e,entries);
+if(same){l.push(same);continue}
+const name=h(spec.name,i,prefix,spec.suffix,e.format,e.scale);
+const display=p(name,prefix,spec.suffix,e.scale);
+const path=o.exportImage(u,{scale:e.scale,prefix,suffix:spec.suffix,format:e.format},r.assetsPath,"",name);
+const asset={name:display,displayName:display,format:e.format,path:path.replace(/^[/]/,"")};
+l.push(asset);
+if(png){
+    if(entries)entries.push(asset);
+    else variants.set(key,[asset]);
+}
+}'''+s[end:]
+# Isolate symbol SVGs from ancestor clipping and stack transforms.
+patch('function mxMatch(layer,format,entries){','''function mxWrite(layer,options,dir,name){
+    const write=target=>o.exportImage(target,options,dir,"",name);
+    if(layer.type!==i.sketch.Types.SymbolInstance||String(options.format).toLowerCase()!=="svg")return write(layer);
+    let page=layer.parent;
+    while(page&&page.type!==i.sketch.Types.Page)page=page.parent;
+    if(!page||layer.parent===page)return write(layer);
+    const width=layer.frame.width,height=layer.frame.height;
+    const copy=layer.duplicate();
+    try{
+        copy.parent=page;
+        copy.hidden=false;
+        copy.frame=new i.sketch.Rectangle(0,0,width,height);
+        return write(copy);
+    }finally{
+        copy.remove();
+    }
+}
+function mxMatch(layer,format,entries){''')
+patch('const path=o.exportImage(u,{scale:e.scale,prefix,suffix:spec.suffix,format:e.format},r.assetsPath,"",name);','const path=mxWrite(u,{scale:e.scale,prefix,suffix:spec.suffix,format:e.format},r.assetsPath,name);')
 js.write_text(s)
 s=html.read_text()
 patch('return i.state.selectedIndex=n.getIndex(o),','''if(e.altKey&&document.elementsFromPoint){
@@ -114,8 +201,8 @@ patch('let i=e.borders[t];o.push','let i=e.borders[t];if(!i.color)return argumen
 html.write_text(s)
 manifest=js.with_name('manifest.json')
 data=json.loads(manifest.read_text())
-data.update(version='3.5.3',name='Sketch MeaXure Stacks')
-data['menu']['title']='Sketch MeaXure Stacks 3.5.3'
+data.update(version='3.5.6',name='Sketch MeaXure Stacks')
+data['menu']['title']='Sketch MeaXure Stacks 3.5.6'
 manifest.write_text(json.dumps(data,ensure_ascii=False,indent=2))
 with zipfile.ZipFile(str(out)+'.zip','w',zipfile.ZIP_DEFLATED) as z:
     for f in out.rglob('*'):

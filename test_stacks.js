@@ -1,5 +1,5 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert')
-const path='Sketch MeaXure Stacks 3.5.3.sketchplugin/Contents/'
+const path='Sketch MeaXure Stacks 3.5.6.sketchplugin/Contents/'
 const src=fs.readFileSync(path+'Sketch/mark_bundle.js','utf8')
 const env={}
 vm.runInNewContext(src.replace('n(n.s=31)','globalThis.mods=e')+';__skpm_run("slice",{})',env)
@@ -96,3 +96,76 @@ assert.equal(doc.sharedLayerStyles.length,6)
 assert.equal(doc.sharedTextStyles.length,6)
 assert(!/\.style=Object\.assign\(\{\},[^)]*\.style/.test(src))
 console.log('PASS six marker styles and reuse')
+const panel=fs.readFileSync(path+'Resources/panel/export.html','utf8')
+for(const [,code] of panel.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g))new vm.Script(code)
+assert(panel.includes('id="preview-scale"')&&panel.includes("previewScale: $('#preview-scale').val()"))
+const scales=[]
+const files={exportImage:(b,opt)=>scales.push(opt.scale),exportImageToBuffer:(b,opt)=>{scales.push(opt.scale);return Buffer.from('')},writeFile(){},buildTemplate(){}}
+const preview=src.slice(src.indexOf('function mxPreviewScale('),src.indexOf('t.stopwatch=c.newStopwatch()',src.indexOf('function mxPreviewScale(')))
+const [folder,embedded]=new Function('u',preview+';return [_,k]')(files)
+for(const [width,resolution,mode,expected] of [[1920,1,'auto',1],[390,1,'auto',2],[1024,1,'auto',1],[780,2,'auto',1],[1920,1,'2',2],[390,1,'1',1],[3840,2,'auto',0.5]]){
+ const board={frame:{width}},project={resolution,artboards:[{slug:'test',name:'test',width}]}
+ folder(board,project,'',0,mode)
+ embedded(board,project,0,'','',mode)
+ assert.deepEqual(scales.splice(0),[expected,0.5,expected])
+ assert.equal(project.artboards[0].width,width)
+}
+console.log('PASS preview scale in both export modes')
+// Run bundled slice and file modules with an in-memory Sketch export destination.
+const disk=new Map()
+env.nil=null
+env.NSFileManager={defaultManager:()=>({createDirectoryAtPath_withIntermediateDirectories_attributes_error(){}})}
+env.NSData={dataWithContentsOfFile:file=>disk.get(file)}
+stubs[17]={assetsPath:'assets'}
+stubs[2]={context:{sketchObject:{}}}
+stubs[0].sketch.export=(layer,options)=>{
+ const bytes=layer.render(options.scales)
+ if(options.output===null)return {toNSData:()=>({isEqualToData:file=>bytes.equals(file)})}
+ const file='assets/'+layer.name+load(25).getScaleSuffix(Number(options.scales))+'.'+options.formats
+ assert(!disk.has(file))
+ disk.set(file,bytes)
+}
+delete stubs[27]
+const slices=load(27)
+function emit(id,render,name='背景',sizes=['1x','2x']){
+ const target={}
+ slices.getSlice({id,name,render,exportFormats:sizes.map(size=>({size,fileFormat:'png'}))},target)
+ assert.equal(target.objectID,id)
+ for(const asset of target.exportable)assert(disk.has('assets/'+decodeURI(asset.path)))
+ return target.exportable.map(asset=>asset.path)
+}
+const render=scale=>Buffer.from('base'+scale)
+const original=emit('original',render)
+assert.deepEqual(emit('copy',render),original)
+const diff=scale=>scale==='1'?render(scale):Buffer.from('changed')
+const variant=emit('123456789',diff)
+assert.equal(variant[0],original[0])
+assert.notEqual(variant[1],original[1])
+assert.deepEqual(emit('copy2',diff),variant)
+assert.equal(disk.size,3)
+assert.notDeepEqual(emit('other',render,'other'),original)
+slices.clearSliceCache()
+disk.clear()
+assert.deepEqual(emit('original',render),original)
+console.log('PASS PNG reuse, variants, references, cache reset')
+const page356={type:'Page'},stack356={type:'Group',parent:page356}
+let removed356=0
+const sdk356=stubs[0].sketch
+sdk356.Rectangle=class{constructor(x,y,width,height){Object.assign(this,{x,y,width,height})}}
+const symbol356={type:'SymbolInstance',parent:stack356,frame:{width:16,height:16},name:'icon',id:'i',exportFormats:[],master:{id:'master',name:'icon',exportFormats:[{fileFormat:'svg',size:'1x'}]},duplicate(){return {...this,remove(){removed356++}}}}
+sdk356.export=(x,opt)=>{
+ assert.equal(x.parent,page356)
+ assert.equal(x.frame.width,16)
+ assert.notEqual(x,symbol356)
+ assert.equal(opt.formats,'svg')
+}
+const svg356={}
+slices.getSlice(symbol356,svg356)
+assert.equal(svg356.exportable[0].path,'icon.svg')
+assert.equal(removed356,1)
+assert.equal(symbol356.parent,stack356)
+slices.clearSliceCache()
+sdk356.export=()=>{throw Error('forced export failure')}
+assert.throws(()=>slices.getSlice(symbol356,{}),/forced export failure/)
+assert.equal(removed356,2)
+console.log('PASS SVG symbol isolation and cleanup')
